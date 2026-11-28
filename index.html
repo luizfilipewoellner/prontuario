@@ -453,6 +453,8 @@ if(MODO_AVALIACAO){
 }else{
   firebase.initializeApp(firebaseConfig);
   auth = firebase.auth();
+  // login vale só enquanto a aba estiver aberta: fechou a aba/navegador, pede senha de novo
+  auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).catch(e=>console.warn(e));
   db = firebase.firestore();
 }
 function agora(){ return MODO_AVALIACAO ? Date.now() : firebase.firestore.FieldValue.serverTimestamp(); }
@@ -572,8 +574,11 @@ $('loginForm').addEventListener('submit', async ev=>{
   ev.preventDefault();
   $('loginMsg').textContent=''; $('loginBtn').disabled=true; $('loginBtn').textContent='Entrando…';
   try{
+    await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
+    try{ sessionStorage.setItem('pront_logado','1'); }catch(e){}
     await auth.signInWithEmailAndPassword($('loginEmail').value.trim(), $('loginSenha').value);
   }catch(e){
+    try{ sessionStorage.removeItem('pront_logado'); }catch(_){}
     $('loginMsg').textContent = (e.code==='auth/invalid-credential'||e.code==='auth/wrong-password'||e.code==='auth/user-not-found')
       ? 'E-mail ou senha incorretos.' : ('Erro: '+e.message);
   }finally{
@@ -590,7 +595,10 @@ if(MODO_AVALIACAO){
 }else{
   $('app').classList.add('hidden'); $('loginScreen').classList.remove('hidden');
 }
+const loginDestaAba = ()=>{ try{ return sessionStorage.getItem('pront_logado')==='1'; }catch(e){ return false; } };
 if(!MODO_AVALIACAO) auth.onAuthStateChanged(user=>{
+  // login que ficou salvo de uma visita anterior (versões antigas guardavam) não vale: pede a senha
+  if(user && !loginDestaAba()){ auth.signOut(); return; }
   if(user){
     $('loginScreen').classList.add('hidden');
     $('app').classList.remove('hidden');
@@ -606,7 +614,7 @@ if(!MODO_AVALIACAO) auth.onAuthStateChanged(user=>{
   }
 });
 
-function sair(){ if(auth) auth.signOut(); }
+function sair(){ try{ sessionStorage.removeItem('pront_logado'); }catch(e){} if(auth) auth.signOut(); }
 
 function pararTudo(){
   [unsubPac,unsubEvo,unsubEx,unsubDoc,unsubModelos,unsubLocais].forEach(u=>u&&u());
@@ -1119,14 +1127,37 @@ function textoParaHospital(evolucao){
     String(evolucao||'').replace(/\s+$/,'')
   ].join('\n');
 }
+// Copia em dois formatos ao mesmo tempo:
+//  - texto simples com quebra de linha do Windows (\r\n), para campos de texto comuns;
+//  - HTML com <br> e linha em branco "de verdade" (&nbsp;), para editores de texto dos
+//    sistemas hospitalares, que costumam engolir as linhas vazias do texto simples.
+function textoParaHtml(txt){
+  return '<div>'+String(txt).split(/\r?\n/).map(l=>l.trim()==='' ? '&nbsp;' : esc(l).replace(/^ +/, m=>'&nbsp;'.repeat(m.length))).join('<br>')+'</div>';
+}
 async function copiarTexto(txt){
-  try{ await navigator.clipboard.writeText(txt); return true; }
-  catch(e){
-    const ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0';
-    document.body.appendChild(ta); ta.select();
+  const plano=String(txt).replace(/\r?\n/g,'\r\n'), html=textoParaHtml(txt);
+  try{
+    if(window.ClipboardItem && navigator.clipboard && navigator.clipboard.write){
+      await navigator.clipboard.write([ new ClipboardItem({
+        'text/plain': new Blob([plano],{type:'text/plain'}),
+        'text/html':  new Blob([html],{type:'text/html'})
+      }) ]);
+      return true;
+    }
+  }catch(e){ console.warn('ClipboardItem falhou, tentando outro jeito', e); }
+  // reserva: copia uma área formatada invisível (leva HTML e texto)
+  try{
+    const div=document.createElement('div');
+    div.contentEditable='true'; div.innerHTML=html;
+    div.style.cssText='position:fixed;left:-9999px;top:0;white-space:pre-wrap';
+    document.body.appendChild(div);
+    const r=document.createRange(); r.selectNodeContents(div);
+    const s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
     let ok=false; try{ ok=document.execCommand('copy'); }catch(_){}
-    ta.remove(); return ok;
-  }
+    s.removeAllRanges(); div.remove();
+    if(ok) return true;
+  }catch(e){}
+  try{ await navigator.clipboard.writeText(plano); return true; }catch(e){ return false; }
 }
 async function copiarParaHospital(evolucao){
   if(!pacAtual) return;
