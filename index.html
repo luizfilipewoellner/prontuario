@@ -3,6 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- ícone do app (arquivos ao lado do index.html no GitHub) -->
+<link rel="icon" type="image/png" sizes="48x48" href="favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<link rel="shortcut icon" href="favicon.ico">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Prontuário">
+<meta name="application-name" content="Prontuário">
+<meta name="theme-color" content="#1b2942">
 <title>Prontuário — Dr. Luiz Filipe Woellner</title>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -103,7 +112,16 @@
   .docbtn.rx{border-color:var(--wine);color:var(--wine);}
   .docbtn.rx:hover{background:var(--wine);color:#fff;}
 
-  .tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:16px;}
+  /* barra de abas: só ela desliza para o lado quando não cabe na tela */
+  .tabs{display:flex;flex-wrap:nowrap;gap:4px;border-bottom:2px solid var(--line);margin-bottom:16px;
+        overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+        overscroll-behavior-x:contain;}
+  .tabs::-webkit-scrollbar{display:none;}
+  .tabs button{flex:0 0 auto;white-space:nowrap;}
+  .tabs-wrap{position:relative;max-width:100%;}
+  .tabs-wrap::after{content:'';position:absolute;right:0;top:0;bottom:2px;width:28px;pointer-events:none;
+        background:linear-gradient(90deg,rgba(238,240,243,0),var(--bg));opacity:0;transition:opacity .2s;}
+  .tabs-wrap.mais::after{opacity:1;}
   .tabs button{background:none;border:none;padding:10px 16px;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-2px;font-size:14px;}
   .tabs button.active{color:var(--navy);border-bottom-color:var(--wine);}
   .tabs .cnt{font-size:11px;background:#ece8e1;color:#665f52;border-radius:10px;padding:1px 7px;margin-left:5px;}
@@ -240,6 +258,12 @@
   #toast.show{opacity:1;}
   #toast.err{background:#8b1d2c;}
 
+  html,body{overflow-x:hidden;}
+  #main{min-width:0;}
+  @media (max-width:700px){
+    .grid{grid-template-columns:1fr !important;}   /* campos um embaixo do outro no celular */
+    .tabs button{padding:10px 12px;}
+  }
   @media (max-width:900px){
     #layout{flex-direction:column;height:auto;}
     #sidebar{width:100%;max-height:45vh;}
@@ -840,7 +864,7 @@ function pararListenersPaciente(){
 function renderPaciente(){
   $('main').innerHTML = `
     <div class="card pac-head" id="cabecalho"></div>
-    <div class="tabs">
+    <div class="tabs-wrap"><div class="tabs" id="barraAbas">
       <button data-a="dados" onclick="trocarAba('dados')">Dados do paciente</button>
       <button data-a="evolucao" onclick="trocarAba('evolucao')">Evolução<span class="cnt" id="cntEvo">0</span></button>
       <button data-a="exames" onclick="trocarAba('exames')">Exames<span class="cnt" id="cntEx">0</span></button>
@@ -848,7 +872,7 @@ function renderPaciente(){
       <button data-a="guias" onclick="trocarAba('guias')">Guias<span class="cnt" id="cntGuias">0</span></button>
       <button data-a="fotos" onclick="trocarAba('fotos')">Fotos<span class="cnt" id="cntFotos">0</span></button>
       <button data-a="orcamentos" onclick="trocarAba('orcamentos')">Orçamentos<span class="cnt" id="cntOrc">0</span></button>
-    </div>
+    </div></div>
     <div id="abaConteudo"></div>`;
   renderCabecalho();
   trocarAba(abaAtual);
@@ -879,6 +903,14 @@ function renderCabecalho(){
     </div>`;
 }
 
+// sombra à direita indicando que há mais abas para deslizar
+function ajustarSombraAbas(){
+  const barra=$('barraAbas'); if(!barra) return;
+  const wrap=barra.parentElement;
+  const upd=()=>wrap.classList.toggle('mais', barra.scrollLeft + barra.clientWidth < barra.scrollWidth - 4);
+  if(!barra.dataset.ok){ barra.dataset.ok='1'; barra.addEventListener('scroll', upd, {passive:true}); window.addEventListener('resize', upd); }
+  upd(); setTimeout(upd, 400);
+}
 function atualizarContagens(){
   if($('cntEvo')) $('cntEvo').textContent=EVOLUCOES.length;
   if($('cntEx')) $('cntEx').textContent=EXAMES.length;
@@ -891,6 +923,13 @@ function atualizarContagens(){
 function trocarAba(a){
   abaAtual=a;
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.a===a));
+  // leva a aba escolhida para dentro da área visível da barra
+  const barra=$('barraAbas'), ativa=barra && barra.querySelector('button.active');
+  if(barra && ativa){
+    const alvo=ativa.offsetLeft - (barra.clientWidth-ativa.offsetWidth)/2;
+    barra.scrollTo({left:Math.max(0,alvo), behavior:'smooth'});
+  }
+  ajustarSombraAbas();
   if(a==='evolucao') renderAbaEvolucao();
   else if(a==='exames') renderAbaExames();
   else if(ABAS_DOCS[a]) renderAbaDocs();
