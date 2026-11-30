@@ -1171,7 +1171,13 @@ function textoParaHospital(evolucao){
 //  - HTML com <br> e linha em branco "de verdade" (&nbsp;), para editores de texto dos
 //    sistemas hospitalares, que costumam engolir as linhas vazias do texto simples.
 function textoParaHtml(txt){
-  return '<div>'+String(txt).split(/\r?\n/).map(l=>l.trim()==='' ? '&nbsp;' : esc(l).replace(/^ +/, m=>'&nbsp;'.repeat(m.length))).join('<br>')+'</div>';
+  // mesmo formato do app de espuma (que cola certo no Tasy): uma <div> por linha,
+  // Arial 11 pt, e linha vazia = <div>&nbsp;</div>
+  return String(txt).split(/\r\n|\n/).map(linha=>{
+    const e=esc(linha).replace(/^ +/, m=>'&nbsp;'.repeat(m.length));
+    const conteudo = linha.trim() ? `<font face="Arial" style="font-family:Arial, sans-serif; font-size:11pt;">${e}</font>` : '&nbsp;';
+    return `<div style="font-family:Arial, sans-serif; font-size:11pt; line-height:1.5; margin:0;">${conteudo}</div>`;
+  }).join('');
 }
 async function copiarTexto(txt){
   const plano=String(txt).replace(/\r?\n/g,'\r\n'), html=textoParaHtml(txt);
