@@ -62,6 +62,7 @@
   #listaPac{flex:1;overflow-y:auto;}
   #locaisBtn{margin-top:10px;width:38px;height:36px;border:1px solid #d3cdc3;border-radius:8px;background:#fdfcfa;color:var(--navy);font-size:16px;}
   #locaisBtn:hover{border-color:var(--wine);color:var(--wine);}
+  #hospModal{position:fixed;inset:0;background:rgba(15,20,32,.55);z-index:72;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto;}
   #locaisModal{position:fixed;inset:0;background:rgba(15,20,32,.55);z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto;}
   .loc-box{background:#fff;border-radius:12px;width:min(860px,100%);padding:20px 22px;box-shadow:0 12px 40px rgba(0,0,0,.3);}
   .loc-top{display:flex;align-items:center;justify-content:space-between;}
@@ -402,6 +403,21 @@
 <input type="file" id="scanCam" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="scanGal" accept="image/*" multiple class="hidden">
 
+<!-- ================= HOSPITAIS (guia de internação) ================= -->
+<div id="hospModal" class="hidden">
+  <div class="loc-box">
+    <div class="loc-top"><h3>Hospitais da guia de internação</h3><button class="loc-x" onclick="fecharGerenciarHospitais()">✕</button></div>
+    <p class="loc-sub">Acrescente, edite, reordene ou retire hospitais. Ao escolher o hospital na guia (campo 20), o CNPJ/código vai sozinho para o campo 19.</p>
+    <div id="hospLista"></div>
+    <div class="actions" style="margin-top:12px">
+      <button class="btn sec" onclick="adicionarHospital()">+ Acrescentar hospital</button>
+      <span class="spacer"></span>
+      <button class="btn sec" onclick="fecharGerenciarHospitais()">Cancelar</button>
+      <button class="btn pri" id="hospSalvarBtn" onclick="salvarHospitais()">Salvar</button>
+    </div>
+  </div>
+</div>
+
 <!-- ================= LOCAIS DE ATENDIMENTO ================= -->
 <div id="locaisModal" class="hidden">
   <div class="loc-box">
@@ -461,6 +477,16 @@ const LOCAIS_PADRAO = [
 let LOCAIS_DOCS = [];   // [{id, nome, nomeReceita, linhas, ordem}]
 let LOCAIS = [];        // só os nomes, na ordem
 let unsubLocais = null, locaisSemeados = false;
+
+// hospitais da guia de internação (campo 20 + CNPJ no campo 19) — editáveis pelo ⚙ dentro da guia
+const HOSPITAIS_PADRAO = [
+  { nome:'Centro Hospitalar Nossa Saúde', cnpj:'02.862.447/0002-86' },
+  { nome:'Hospital Santa Casa de Curitiba', cnpj:'76.613.835/0001-89' },
+  { nome:'Instituto de Neurologia de Curitiba - INC', cnpj:'00.942.063/0001-67' },
+  { nome:'Hospital Nossa Senhora das Graças', cnpj:'76.562.198/0001-69' },
+  { nome:'Hospital Cruz Vermelha', cnpj:'07.404.052/0001-72' }
+];
+let HOSPITAIS = [], unsubHosp = null, hospSemeados = false;
 const SEM_LOCAL = 'Sem local definido';
 const TIPOS_EVO = ['Consulta','Retorno','Procedimento','Pré-operatório','Pós-operatório','Exame / Doppler','Intercorrência','Telefone / Mensagem','Outro'];
 
@@ -641,7 +667,7 @@ if(!MODO_AVALIACAO) auth.onAuthStateChanged(user=>{
 function sair(){ try{ sessionStorage.removeItem('pront_logado'); }catch(e){} if(auth) auth.signOut(); }
 
 function pararTudo(){
-  [unsubPac,unsubEvo,unsubEx,unsubDoc,unsubModelos,unsubLocais].forEach(u=>u&&u());
+  [unsubPac,unsubEvo,unsubEx,unsubDoc,unsubModelos,unsubLocais,unsubHosp].forEach(u=>u&&u());
   unsubPac=unsubEvo=unsubEx=unsubDoc=null;
   PACIENTES=[]; pacAtual=null; EVOLUCOES=[]; EXAMES=[]; DOCUMENTOS=[]; FOTOS=[];
   $('listaPac').innerHTML=''; $('main').innerHTML='';
@@ -654,6 +680,7 @@ function pararTudo(){
 function iniciarLista(){
   iniciarModelosEvo();
   iniciarLocais();
+  iniciarHospitais();
   if(unsubPac) unsubPac();
   unsubPac = PAC.orderBy('nomeBusca').onSnapshot(snap=>{
     PACIENTES = snap.docs.map(d=>({id:d.id, ...d.data()}));
@@ -684,6 +711,89 @@ function montarFiltroLocal(){
 function locaisDe(p){ return Array.isArray(p.locais) ? p.locais.filter(l=>l && LOCAIS.includes(l)) : []; }
 
 /* ---------- locais de atendimento (editáveis) ---------- */
+/* ---------- hospitais da guia de internação ---------- */
+function iniciarHospitais(){
+  if(unsubHosp) unsubHosp();
+  unsubHosp = db.collection('hospitais').orderBy('ordem').onSnapshot(async s=>{
+    if(!s.docs.length && !hospSemeados && !(s.metadata && s.metadata.fromCache)){
+      hospSemeados = true;
+      try{ for(const [i,h] of HOSPITAIS_PADRAO.entries()) await db.collection('hospitais').add({...h, ordem:i}); }
+      catch(e){ erroFirebase(e); }
+      return;
+    }
+    HOSPITAIS = s.docs.map(d=>({id:d.id,...d.data()}));
+    // atualiza a guia de internação se estiver aberta
+    try{ if(FERR.internacao && FERR.internacao.iframe.contentDocument) aplicarHospitaisNaGuia(FERR.internacao.iframe.contentDocument); }catch(e){}
+  }, erroFirebase);
+}
+function aplicarHospitaisNaGuia(doc){
+  const sel=doc.getElementById('f20'); if(!sel) return;
+  const lista = HOSPITAIS.length ? HOSPITAIS : HOSPITAIS_PADRAO;
+  const atual=sel.value;
+  sel.innerHTML='<option value="">Selecione...</option>' + lista.map(h=>`<option value="${esc(h.nome)}" data-cnpj="${esc(h.cnpj||'')}">${esc(h.nome)}</option>`).join('');
+  if(atual && !lista.some(h=>h.nome===atual)){ const o=doc.createElement('option'); o.value=atual; o.textContent=atual; sel.appendChild(o); }
+  sel.value=atual;
+  // CNPJ acompanha (se o hospital escolhido teve o CNPJ editado)
+  const opt=sel.selectedOptions[0], f19=doc.getElementById('f19');
+  if(f19 && opt && opt.value) f19.value=opt.dataset.cnpj||'';
+  // botão ⚙ ao lado do campo
+  if(!doc.getElementById('btnHospitais')){
+    const box=doc.createElement('div'); box.style.cssText='display:flex;gap:6px;align-items:center';
+    sel.parentNode.insertBefore(box, sel); box.appendChild(sel); sel.style.flex='1';
+    const b=doc.createElement('button'); b.type='button'; b.id='btnHospitais'; b.textContent='⚙'; b.title='Acrescentar ou editar hospitais';
+    b.style.cssText='flex:0 0 auto;width:38px;height:36px;border:1px solid #dcd7cf;border-radius:6px;background:#f3e7ea;color:#1b2942;font-size:16px;cursor:pointer';
+    b.addEventListener('click', ()=>abrirGerenciarHospitais());
+    box.appendChild(b);
+  }
+}
+
+let hospEdicao=[];
+function abrirGerenciarHospitais(){
+  const lista = HOSPITAIS.length ? HOSPITAIS : HOSPITAIS_PADRAO;
+  hospEdicao = lista.map(h=>({ id:h.id||null, nome:h.nome, cnpj:h.cnpj||'' }));
+  renderGerenciarHospitais();
+  $('hospModal').classList.remove('hidden');
+}
+function renderGerenciarHospitais(){
+  $('hospLista').innerHTML = hospEdicao.map((h,i)=>`
+    <div class="loc-row">
+      <div class="loc-ord">
+        <button title="Subir" onclick="moverHospital(${i},-1)" ${i===0?'disabled':''}>▲</button>
+        <button title="Descer" onclick="moverHospital(${i},1)" ${i===hospEdicao.length-1?'disabled':''}>▼</button>
+      </div>
+      <div class="loc-campos">
+        <div class="grid" style="grid-template-columns:1.7fr 1fr;gap:8px 10px">
+          <div class="f"><label>Nome do hospital (campo 20)</label><input value="${esc(h.nome)}" oninput="hospEdicao[${i}].nome=this.value"></div>
+          <div class="f"><label>CNPJ / código na operadora (campo 19)</label><input value="${esc(h.cnpj)}" inputmode="numeric" oninput="hospEdicao[${i}].cnpj=this.value" onblur="this.value=fmtCNPJ(this.value);hospEdicao[${i}].cnpj=this.value"></div>
+        </div>
+      </div>
+      <button class="loc-del" title="Retirar" onclick="retirarHospital(${i})">✕</button>
+    </div>`).join('') || '<div style="color:var(--muted);padding:10px">Nenhum hospital cadastrado.</div>';
+}
+function fmtCNPJ(v){ const d=soDigitos(v); return d.length===14 ? d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5') : v.trim(); }
+function moverHospital(i,d){ const j=i+d; if(j<0||j>=hospEdicao.length) return; [hospEdicao[i],hospEdicao[j]]=[hospEdicao[j],hospEdicao[i]]; renderGerenciarHospitais(); }
+function adicionarHospital(){ hospEdicao.push({id:null,nome:'',cnpj:''}); renderGerenciarHospitais(); const ins=$('hospLista').querySelectorAll('.loc-row:last-child input'); if(ins[0]) ins[0].focus(); }
+function retirarHospital(i){ const h=hospEdicao[i]; if(h.nome && !confirm(`Retirar "${h.nome}" da lista?`)) return; hospEdicao.splice(i,1); renderGerenciarHospitais(); }
+function fecharGerenciarHospitais(){ $('hospModal').classList.add('hidden'); }
+async function salvarHospitais(){
+  const lista=hospEdicao.map(h=>({...h, nome:h.nome.trim().replace(/\s+/g,' '), cnpj:fmtCNPJ(h.cnpj||'')}));
+  if(lista.some(h=>!h.nome)){ toast('Todo hospital precisa de um nome.', true); return; }
+  const nomes=lista.map(h=>norm(h.nome));
+  if(new Set(nomes).size!==nomes.length){ toast('Há dois hospitais com o mesmo nome.', true); return; }
+  const btn=$('hospSalvarBtn'); btn.disabled=true; btn.textContent='Salvando…';
+  try{
+    const col=db.collection('hospitais');
+    for(const d of HOSPITAIS) if(!lista.some(h=>h.id===d.id)) await col.doc(d.id).delete();
+    for(const [i,h] of lista.entries()){
+      const dados={nome:h.nome, cnpj:h.cnpj, ordem:i};
+      if(h.id && HOSPITAIS.some(x=>x.id===h.id)) await col.doc(h.id).update(dados); else await col.add(dados);
+    }
+    toast('Hospitais atualizados.');
+    fecharGerenciarHospitais();
+  }catch(e){ erroFirebase(e); }
+  finally{ btn.disabled=false; btn.textContent='Salvar'; }
+}
+
 function iniciarLocais(){
   if(unsubLocais) unsubLocais();
   unsubLocais = db.collection('locais_atendimento').orderBy('ordem').onSnapshot(async s=>{
@@ -2151,6 +2261,7 @@ function preencher(k, iframe, dados){
     const el=doc.getElementById(id);
     if(el){ el.value=dados[campo]; disparar(el); }
   }
+  if(k==='internacao') aplicarHospitaisNaGuia(doc);
   instalarDataSolicitacao(k, doc);
   manterDadosAoLimpar(k, doc);
 }
