@@ -58,6 +58,14 @@
   #busca:focus{outline:none;border-color:var(--wine);}
   #novoPacBtn{width:100%;margin-top:10px;padding:10px;border:none;border-radius:8px;background:var(--wine);color:#fff;font-weight:700;}
   #novoPacBtn:hover{background:var(--wine2);}
+  #buscaGuiasBtn{width:100%;margin-top:8px;padding:9px;border:1px solid var(--navy);border-radius:8px;background:#fff;color:var(--navy);font-weight:600;font-size:13px;}
+  #buscaGuiasBtn:hover,#buscaGuiasBtn.ativo{background:var(--navy);color:#fff;}
+  .bg-filtros{display:grid;grid-template-columns:1.6fr 150px 150px 170px;gap:10px;align-items:end;}
+  .bg-tab td{vertical-align:top;}
+  .bg-tab .pac{font-weight:700;color:var(--navy);cursor:pointer;}
+  .bg-tab .pac:hover{text-decoration:underline;color:var(--wine);}
+  .bg-tab .proc{font-size:12.5px;color:#444;margin-top:2px;}
+  .bg-resumo{color:var(--muted);font-size:12.5px;margin:2px 0 10px;}
   #contPac{font-size:11px;color:var(--muted);margin-top:8px;}
   #listaPac{flex:1;overflow-y:auto;}
   #locaisBtn{margin-top:10px;width:38px;height:36px;border:1px solid #d3cdc3;border-radius:8px;background:#fdfcfa;color:var(--navy);font-size:16px;}
@@ -312,6 +320,7 @@
         <input id="busca" type="search" placeholder="Buscar por nome, CPF ou carteirinha…" autocomplete="off">
         <div style="display:flex;gap:6px;align-items:center"><select id="filtroLocal" style="flex:1"></select><button id="locaisBtn" title="Editar locais de atendimento" onclick="abrirGerenciarLocais()">⚙</button></div>
         <button id="novoPacBtn" onclick="novoPaciente()">+ Novo paciente</button>
+        <button id="buscaGuiasBtn" onclick="abrirBuscaGuias()">🔎 Guias de cirurgia emitidas</button>
         <div id="contPac">Carregando pacientes…</div>
       </div>
       <div id="listaPac"></div>
@@ -589,7 +598,22 @@ function criarBancoLocal(){
       }
     };
   }
-  return { collection: c=>colRef(c) };
+  // consulta numa subcoleção de todos os pacientes (ex.: todas as "documentos")
+  function grupo(nome){
+    return { get: async ()=>{
+      await pronto; const docs=[];
+      for(const [k,v] of mem){
+        const partes=k.split('/');
+        if(partes.length>=4 && partes.length%2===0 && partes[partes.length-2]===nome){
+          const caminhoPai=partes.slice(0,-2);
+          docs.push({ id:partes[partes.length-1], data:()=>({...v}),
+            ref:{ path:k, parent:{ id:nome, parent:{ id:caminhoPai[caminhoPai.length-1] } } } });
+        }
+      }
+      return { docs };
+    }};
+  }
+  return { collection: c=>colRef(c), collectionGroup: grupo };
 }
 const PAC = db.collection('pacientes');
 
@@ -940,6 +964,87 @@ function renderLista(){
   }).join('') || '<div class="grp-vazio" style="padding-left:16px">Nenhum paciente encontrado.</div>';
 }
 
+/* ======================================================================
+   BUSCA DE GUIAS DE CIRURGIA (internação / OPME) em todos os pacientes
+   ====================================================================== */
+let GUIAS_CIR=[], bgCarregando=false;
+async function abrirBuscaGuias(){
+  pararListenersPaciente(); pacAtual=null; renderLista();
+  $('buscaGuiasBtn').classList.add('ativo');
+  $('main').innerHTML = `
+    <div class="card pac-head"><div><h2>Guias de cirurgia emitidas</h2>
+      <div class="meta">Guias de internação e de OPME salvas no prontuário de todos os pacientes</div></div>
+      <div class="docbtns"><button class="docbtn" onclick="carregarGuiasCirurgia(true)">↻ Atualizar</button></div></div>
+    <div class="card">
+      <div class="bg-filtros">
+        <div class="f"><label for="bgTexto">Buscar</label><input id="bgTexto" type="search" placeholder="Paciente, procedimento ou hospital…"></div>
+        <div class="f"><label for="bgDe">De</label><input id="bgDe" type="date"></div>
+        <div class="f"><label for="bgAte">Até</label><input id="bgAte" type="date"></div>
+        <div class="f"><label for="bgTipo">Tipo</label><select id="bgTipo"><option value="">Internação e OPME</option><option value="internacao">Só internação</option><option value="opme">Só OPME</option></select></div>
+      </div>
+    </div>
+    <div class="bg-resumo" id="bgResumo">Carregando…</div>
+    <div class="card" style="padding:6px 10px"><table class="ex-table bg-tab"><thead><tr><th>Data</th><th>Paciente / procedimento</th><th>Guia</th><th></th></tr></thead><tbody id="bgLista"></tbody></table></div>`;
+  ['bgTexto','bgDe','bgAte','bgTipo'].forEach(id=>{ $(id).addEventListener('input', renderBuscaGuias); $(id).addEventListener('change', renderBuscaGuias); });
+  $('bgTexto').focus();
+  carregarGuiasCirurgia(false);
+}
+async function carregarGuiasCirurgia(forcar){
+  if(bgCarregando) return;
+  if(GUIAS_CIR.length && !forcar){ renderBuscaGuias(); }
+  bgCarregando=true;
+  try{
+    const s=await db.collectionGroup('documentos').get();
+    GUIAS_CIR = s.docs.map(d=>({ id:d.id, pid:d.ref.parent.parent.id, ...d.data() }))
+      .filter(x=>x.completo && (x.ferramenta==='internacao' || x.ferramenta==='opme'))
+      .sort((a,b)=>(b.dataDoc||'').localeCompare(a.dataDoc||'') || (b.ts||0)-(a.ts||0));
+    renderBuscaGuias();
+  }catch(e){
+    if($('bgResumo')) $('bgResumo').textContent='Não foi possível buscar as guias.';
+    erroFirebase(e);
+  }finally{ bgCarregando=false; }
+}
+function renderBuscaGuias(){
+  const el=$('bgLista'); if(!el) return;
+  const q=norm($('bgTexto').value), de=$('bgDe').value, ate=$('bgAte').value, tipo=$('bgTipo').value;
+  const nomePac=id=>{ const p=PACIENTES.find(x=>x.id===id); return p?p.nome:'(paciente excluído)'; };
+  const lista=GUIAS_CIR.filter(g=>{
+    if(tipo && g.ferramenta!==tipo) return false;
+    if(de && (g.dataDoc||'')<de) return false;
+    if(ate && (g.dataDoc||'')>ate) return false;
+    if(q && !norm([nomePac(g.pid), g.descricao, g.hospital, g.categoria].join(' ')).includes(q)) return false;
+    return true;
+  });
+  const nPac=new Set(lista.map(g=>g.pid)).size;
+  $('bgResumo').textContent = `${lista.length} guia${lista.length===1?'':'s'} de ${nPac} paciente${nPac===1?'':'s'}` + (lista.length!==GUIAS_CIR.length?` (de ${GUIAS_CIR.length} no total)`:'');
+  if(!lista.length){ el.innerHTML='<tr><td colspan="4" style="color:var(--muted)">Nenhuma guia encontrada.</td></tr>'; return; }
+  el.innerHTML = lista.map(g=>`
+    <tr>
+      <td style="white-space:nowrap">${esc(fmtBR(g.dataDoc))}</td>
+      <td><div class="pac" onclick="selecionarPaciente('${g.pid}','guias'); $('buscaGuiasBtn').classList.remove('ativo')">${esc(nomePac(g.pid))}</div>
+          <div class="proc">${esc(g.descricao||'')}${g.hospital?` · <b>${esc(g.hospital)}</b>`:''}</div></td>
+      <td><span class="badge b-${esc(g.ferramenta)}">${esc(g.categoria)}</span></td>
+      <td class="acts"><button onclick="verGuiaBusca('${g.pid}','${g.id}')">Ver</button></td>
+    </tr>`).join('');
+}
+async function verGuiaBusca(pid, id){
+  const g=GUIAS_CIR.find(x=>x.id===id && x.pid===pid); if(!g) return;
+  const p=PACIENTES.find(x=>x.id===pid);
+  $('viewerTitle').textContent=`${g.categoria} · ${p?p.nome:''} · ${fmtBR(g.dataDoc)}`;
+  $('viewerBody').innerHTML='<div style="padding:40px;color:#666">Carregando…</div>';
+  $('viewer').classList.remove('hidden');
+  try{
+    let a=cacheArquivo[id];
+    if(!a){
+      const snap=await PAC.doc(pid).collection('documentos').doc(id).collection('partes').orderBy('i').get();
+      const blob=new Blob(snap.docs.map(d=>d.data().d.toUint8Array()),{type:'application/pdf'});
+      a=cacheArquivo[id]={blob,url:URL.createObjectURL(blob),nome:g.nome,tipo:'application/pdf'};
+    }
+    $('viewerBody').innerHTML=`<iframe src="${a.url}"></iframe>`;
+    $('viewerDl').onclick=()=>{ const l=document.createElement('a'); l.href=a.url; l.download=a.nome; document.body.appendChild(l); l.click(); l.remove(); };
+  }catch(e){ fecharViewer(); erroFirebase(e); }
+}
+
 function renderVazio(){
   $('main').innerHTML = `<div class="empty"><h2>Nenhum paciente selecionado</h2><div>Busque um paciente na lista ao lado ou cadastre um novo.</div></div>`;
 }
@@ -948,6 +1053,7 @@ function renderVazio(){
    PACIENTE SELECIONADO
    ====================================================================== */
 function selecionarPaciente(id, aba){
+  if($('buscaGuiasBtn')) $('buscaGuiasBtn').classList.remove('ativo');
   const p = PACIENTES.find(x=>x.id===id); if(!p) return;
   pacAtual = p; evoEditando=null;
   abaAtual = aba || 'dados';   // ao escolher um paciente, abre em "Dados do paciente"
@@ -1067,6 +1173,7 @@ function trocarAba(a){
    CADASTRO / DADOS
    ====================================================================== */
 function novoPaciente(){
+  if($('buscaGuiasBtn')) $('buscaGuiasBtn').classList.remove('ativo');
   pacAtual=null; renderLista();
   pararListenersPaciente();
   $('main').innerHTML = `<div class="card pac-head"><div><h2>Novo paciente</h2></div></div><div id="abaConteudo"></div>`;
@@ -1309,20 +1416,20 @@ function colocarNoTexto(texto){
    Monta o cabeçalho com os antecedentes da aba "Dados do paciente"
    (campo vazio = NEGA) + a evolução. Só vai para a área de transferência;
    no app a evolução continua salva só com o SOAP. */
-function textoParaHospital(evolucao){
-  const p=pacAtual||{};
+function linhasAntecedentes(p){
+  p=p||{};
   const linha=v=>{ const s=String(v||'').split('\n').map(x=>x.trim()).filter(Boolean).join('; '); return s||'NEGA'; };
   return [
-    'CIRURGIA VASCULAR','',
     `# COMORBIDADES: ${linha(p.comorbidades)}`,
     `# MUCS: ${linha(p.medicacoes)}`,
     `# ALERGIAS: ${linha(p.alergias)}`,
     `# TABAGISMO: ${linha(p.tabagismo)}`,
     `# CX PRÉVIAS: ${linha(p.cirurgias)}`,
-    `# TVP: ${linha(p.tvp)}`,
-    '',
-    String(evolucao||'').replace(/\s+$/,'')
-  ].join('\n');
+    `# TVP: ${linha(p.tvp)}`
+  ];
+}
+function textoParaHospital(evolucao){
+  return [ 'CIRURGIA VASCULAR','', ...linhasAntecedentes(pacAtual), '', String(evolucao||'').replace(/\s+$/,'') ].join('\n');
 }
 // Copia em dois formatos ao mesmo tempo:
 //  - texto simples com quebra de linha do Windows (\r\n), para campos de texto comuns;
@@ -1453,7 +1560,7 @@ function imprimirEvolucao(e){
 <style>
   @page{size:A4;margin:16mm 16mm 18mm;}
   *{box-sizing:border-box;}
-  body{margin:0;font-family:'Segoe UI',Arial,sans-serif;color:#2e3440;font-size:12.5pt;}
+  body{margin:0;font-family:'Segoe UI',Arial,sans-serif;color:#2e3440;font-size:11pt;}
   .head{display:flex;align-items:center;gap:16px;padding-bottom:12px;border-bottom:3px solid #7a2036;}
   .head img{width:70px;height:70px;}
   .nome{font-family:Georgia,serif;font-weight:700;font-size:20pt;color:#1b2942;margin:0;}
@@ -1466,9 +1573,12 @@ function imprimirEvolucao(e){
   .quando{margin:14px 0 4px;font-size:11.5pt;}
   .quando .tipo{display:inline-block;margin-left:10px;background:#efe9e0;border-radius:4px;padding:1px 8px;font-size:10pt;}
   .quando .reg{color:#777;font-size:10pt;}
-  .texto{white-space:pre-wrap;line-height:1.55;margin-top:10px;font-size:12pt;}
-  .ass{margin-top:60px;width:60%;margin-left:auto;text-align:center;border-top:1px solid #1b2942;padding-top:6px;font-size:10pt;color:#555;page-break-inside:avoid;}
-  .imp{color:#999;font-size:8.5pt;margin-top:24px;text-align:right;}
+  .antec{margin-top:12px;font-size:10.5pt;line-height:1.5;border-left:3px solid #7a2036;padding:4px 0 4px 10px;background:#faf8f5;}
+  .texto{white-space:pre-wrap;line-height:1.5;margin-top:12px;font-size:11pt;}
+  .rodape{margin-top:56px;width:60%;margin-left:auto;text-align:center;page-break-inside:avoid;}
+  .ass{border-top:1px solid #1b2942;padding-top:6px;font-size:10pt;color:#555;}
+  .ger{font-size:9.5pt;color:#444;margin-top:6px;}
+  .imp{color:#999;font-size:8.5pt;margin-top:2px;}
   .barra{position:sticky;top:0;background:#1b2942;padding:10px;text-align:center;margin:-0px 0 16px;}
   .barra button{background:#7a2036;color:#fff;border:none;border-radius:6px;padding:9px 18px;font-size:14px;font-weight:700;cursor:pointer;margin:0 4px;}
   @media print{ .barra{display:none;} }
@@ -1481,9 +1591,13 @@ function imprimirEvolucao(e){
 <h1>Evolução</h1>
 <div class="pac"><div class="n">${esc(p.nome)}</div>${ident?`<div class="i">${ident}</div>`:''}</div>
 <div class="quando">${linhaData}${e.tipo?`<span class="tipo">${esc(e.tipo)}</span>`:''}</div>
+<div class="antec">${linhasAntecedentes(p).map(esc).join('<br>')}</div>
 <div class="texto">${esc(e.texto)}</div>
-<div class="ass">Dr. Luiz Filipe Woellner · CRM-PR 42978</div>
-<div class="imp">Impresso em ${esc(new Date().toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}))}</div>
+<div class="rodape">
+  <div class="ass">Dr. Luiz Filipe Woellner · CRM-PR 42978</div>
+  ${quando?`<div class="ger">Evolução gerada em ${esc(fmtBR(diaRegistro))} às ${esc(hora)}</div>`:''}
+  <div class="imp">Impresso em ${esc(new Date().toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}))}</div>
+</div>
 </body></html>`;
   // imprime por um quadro invisível na própria página (uma janela separada chamando
   // print() travava a página do prontuário no Chrome)
@@ -2397,9 +2511,11 @@ async function capturarPdf(k, iframe, f, blobIframe){
     const nome = `${cat.replace('/','-')} - ${f.pacNome} - ${fmtBR(hoje).replace(/\//g,'-')}.pdf`;
     await salvarArquivo(f.pid, 'documentos', blob, {
       nome, ferramenta:k, categoria:cat, dataDoc:hoje, descricao:resumoDocumento(k, iframe),
-      locais: k==='receita' ? locaisMarcadosNaReceita(iframe) : []
+      locais: k==='receita' ? locaisMarcadosNaReceita(iframe) : [],
+      hospital: k==='internacao' ? (()=>{ try{ return (iframe.contentDocument.getElementById('f20')||{}).value||''; }catch(e){ return ''; } })() : ''
     });
     toast(`${cat} salv${k==='orcamento'?'o':'a'} no prontuário de ${f.pacNome.split(' ')[0]}.`);
+    if(k==='internacao'||k==='opme') GUIAS_CIR=[];
   }catch(e){ f.ultimaImpressao=null; erroFirebase(e); }
 }
 
