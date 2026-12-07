@@ -67,7 +67,7 @@
   .bg-tab .proc{font-size:12.5px;color:#444;margin-top:2px;}
   .bg-resumo{color:var(--muted);font-size:12.5px;margin:2px 0 10px;}
   #contPac{font-size:11px;color:var(--muted);margin-top:8px;}
-  #listaPac{flex:1;overflow-y:auto;}
+  #listaPac{flex:1;overflow-y:auto;min-height:80px;}
   #locaisBtn{margin-top:10px;width:38px;height:36px;border:1px solid #d3cdc3;border-radius:8px;background:#fdfcfa;color:var(--navy);font-size:16px;}
   #locaisBtn:hover{border-color:var(--wine);color:var(--wine);}
   #hospModal{position:fixed;inset:0;background:rgba(15,20,32,.55);z-index:72;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto;}
@@ -730,6 +730,16 @@ function iniciarLista(){
 }
 
 $('busca').addEventListener('input', renderLista);
+
+// clicar no espaço vazio da lista (abaixo dos locais) desseleciona o paciente
+function desselecionarPaciente(){
+  if(!pacAtual) return;
+  pararListenersPaciente();
+  pacAtual=null; evoEditando=null;
+  if($('buscaGuiasBtn')) $('buscaGuiasBtn').classList.remove('ativo');
+  renderLista(); renderVazio();
+}
+$('listaPac').addEventListener('click', e=>{ if(e.target===$('listaPac')) desselecionarPaciente(); });
 
 const gruposAbertos = new Set();
 function montarFiltroLocal(){
