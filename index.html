@@ -2522,13 +2522,23 @@ async function capturarPdf(k, iframe, f, blobIframe){
     await salvarArquivo(f.pid, 'documentos', blob, {
       nome, ferramenta:k, categoria:cat, dataDoc:hoje, descricao:resumoDocumento(k, iframe),
       locais: k==='receita' ? locaisMarcadosNaReceita(iframe) : [],
-      hospital: k==='internacao' ? (()=>{ try{ return (iframe.contentDocument.getElementById('f20')||{}).value||''; }catch(e){ return ''; } })() : ''
+      hospital: k==='internacao' ? (()=>{ try{ return (iframe.contentDocument.getElementById('f20')||{}).value||''; }catch(e){ return ''; } })() : '',
+      ...(k==='internacao' ? dadosSolicitacaoCirurgia(iframe) : {})
     });
     toast(`${cat} salv${k==='orcamento'?'o':'a'} no prontuário de ${f.pacNome.split(' ')[0]}.`);
     if(k==='internacao'||k==='opme') GUIAS_CIR=[];
   }catch(e){ f.ultimaImpressao=null; erroFirebase(e); }
 }
 
+// dados extras da guia de internação, lidos pelo app "Registro de Procedimentos" (aba Solicitadas)
+function dadosSolicitacaoCirurgia(iframe){
+  try{
+    const d=iframe.contentDocument, v=id=>(d.getElementById(id)?d.getElementById(id).value:'').trim();
+    const sel=d.getElementById('convenio'), convenio=sel && sel.selectedOptions[0] && sel.value ? sel.selectedOptions[0].textContent.trim() : '';
+    const procs=[...d.querySelectorAll('[id$="_desc"]')].map(e=>e.value.trim()).filter(Boolean);
+    return { convenio, procedimentos:(procs.length?procs.join(' + '):v('f28')).slice(0,300), dataSolicitacao:v('f46') };
+  }catch(e){ return {}; }
+}
 function locaisMarcadosNaReceita(iframe){
   try{ return [...iframe.contentDocument.querySelectorAll('.local-check')].filter(c=>c.checked).map(c=>LOCAIS[parseInt(c.value,10)]).filter(Boolean); }
   catch(e){ return []; }
